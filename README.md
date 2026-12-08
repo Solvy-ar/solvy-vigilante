@@ -11,3 +11,7 @@ founder@solvy.ar; recuerda cada hora mientras siga roto y avisa cuando se normal
 - Solo **lee**: no escribe en Solvy ni toca datos.
 - `estado.json` es la memoria entre corridas y el historial de caídas.
 - Probar una vuelta a mano: Actions → "Vigilante Solvy" → Run workflow → duración `1`.
+- Cada corrida dura 5 h 30 y **lanza la siguiente** al terminar; el cron por hora es el respaldo.
+- Guarda un "latido" por hora en `estado.json` (`ultimaRevision`). La web de Solvy lo mira y avisa por
+  mail si tiene más de 90 minutos (tarea `/api/cron/vigilante-vivo`).
+- Para que tome un cambio de código ya mismo: cancelar la corrida en curso y lanzar una nueva con 330.

@@ -22,9 +22,17 @@ const leerEstado = () => {
 function guardarEstado(estado, mensaje) {
   fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 2) + "\n");
   if (!process.env.GITHUB_ACTIONS) return;
+  const git = (cmd) => execSync(cmd, { stdio: "ignore" });
   try {
-    execSync(`git add ${ESTADO} && git commit -m ${JSON.stringify(mensaje)} && git push`, { stdio: "ignore" });
-  } catch { /* sin cambios o push concurrente: no es motivo para caer */ }
+    git(`git add ${ESTADO} && git commit -m ${JSON.stringify(mensaje)}`);
+  } catch { return; /* sin cambios */ }
+  try {
+    git("git push");
+  } catch {
+    // Alguien subió algo mientras tanto: ponerse al día (gana este estado.json) y reintentar una vez.
+    // Sin esto, la corrida no vuelve a guardar el latido y parece que el vigilante está muerto.
+    try { git("git pull --rebase -X theirs && git push"); } catch { console.log("No se pudo guardar el estado."); }
+  }
 }
 
 async function mandarMail(asunto, texto) {

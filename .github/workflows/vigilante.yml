@@ -1,8 +1,9 @@
 name: Vigilante Solvy
 
-# El cron de alta frecuencia de GitHub no es confiable: se dispara una vez por
-# hora y cada corrida se queda 5 h 30 barriendo cada 3 minutos. La corrida nueva
-# reemplaza a la vieja (cancel-in-progress) sin dejar hueco.
+# Cada corrida se queda 5 h 30 barriendo cada 3 minutos y, al terminar, lanza la
+# siguiente. El cron por hora queda de respaldo, por si la cadena se corta: solo no
+# alcanza, porque GitHub saltea horarios (del 01 al 08/12/2026 cubrió el 45 % del tiempo).
+# La corrida nueva ESPERA a que termine la que está (cancel-in-progress: false).
 on:
   schedule:
     - cron: "7 * * * *"
@@ -12,18 +13,22 @@ on:
         description: "Minutos que se queda barriendo (1 = una sola vuelta de prueba)"
         default: "330"
 
+# Las pruebas cortas van en otro grupo: no esperan ni frenan a la corrida de verdad.
 concurrency:
-  group: vigilante
-  cancel-in-progress: true
+  group: ${{ (github.event_name == 'workflow_dispatch' && inputs.duracion_min != '330') && 'vigilante-prueba' || 'vigilante' }}
+  cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: write # guardar estado.json
+  actions: write # lanzar la corrida siguiente
 
 jobs:
   vigilar:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
+      - name: Anotar la hora de arranque
+        run: echo "ARRANQUE=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -38,3 +43,18 @@ jobs:
           AVISAR_A: ${{ secrets.AVISAR_A }}
           DURACION_MIN: ${{ github.event.inputs.duracion_min || '330' }}
         run: node vigilante.mjs
+      # Usa la clave propia de cada corrida (github.token): no hay ninguna clave nueva.
+      # También corre si algo quedó en rojo; no corre si la cancelaron a mano ni en las pruebas cortas.
+      - name: Lanzar la corrida siguiente
+        if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.duracion_min == '330') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Si el vigilante se cayó apenas arrancó, esperar 10 minutos para no relanzar sin parar.
+          if [ $(( $(date +%s) - ${ARRANQUE:-0} )) -lt 600 ]; then sleep 600; fi
+          for intento in 1 2 3 4 5; do
+            gh workflow run vigilante.yml --repo "$GITHUB_REPOSITORY" --ref main -f duracion_min=330 && exit 0
+            sleep 30
+          done
+          echo "No se pudo lanzar la siguiente: queda el cron de respaldo."
+          exit 1
